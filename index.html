@@ -1,0 +1,80 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>AstroStock</title>
+<style>
+:root{color-scheme:dark}body{margin:0;background:radial-gradient(at 50% 0,#202a68,#080b1e 70%) fixed;color:#eef0fa;font:15px system-ui,sans-serif;font-variant-numeric:tabular-nums}
+#stars{position:fixed;inset:0;z-index:-1}
+main,#auth{max-width:720px;margin:auto;padding:20px 14px}#auth{max-width:320px;margin-top:8vh;animation:rise .8s cubic-bezier(.2,1.4,.4,1)}
+h1{font-size:40px;letter-spacing:-1px;margin:0 0 16px;background:linear-gradient(90deg,#fff,#8494ff,#3ed6a0,#fff) 0/300%;-webkit-background-clip:text;background-clip:text;color:transparent;animation:shine 8s linear infinite}
+input,button{font:inherit;padding:10px;border-radius:8px;border:1px solid #35407a;background:#10163a;color:inherit;min-width:0}
+button{cursor:pointer;background:#8494ff;color:#080b1e;border:0;font-weight:600}
+form{display:flex;gap:8px;margin-bottom:12px}#auth form{flex-direction:column}
+.card{background:#141a42dd;border:1px solid #35407a;border-radius:12px;padding:14px;margin:8px 0;animation:rise .5s both}
+.row{display:flex;justify-content:space-between;gap:10px;cursor:pointer}
+canvas.chart{width:100%;height:150px}a{color:#aab5ff;display:block;margin:6px 0}#msg{color:#ff90a6}[hidden]{display:none!important}
+@keyframes rise{from{opacity:0;transform:translateY(24px)}}@keyframes shine{to{background-position:300%}}
+@media(prefers-reduced-motion:reduce){*{animation:none!important}}
+</style></head><body><canvas id="stars"></canvas>
+<div id="auth" hidden><h1>AstroStock</h1>
+<form id="f"><input id="email" type="email" placeholder="Email" required><input id="password" type="password" placeholder="Password (8+ characters)" required>
+<input id="code" inputmode="numeric" placeholder="6-digit code" hidden><button id="go">Log in</button></form>
+<button id="mode">Create an account</button><p id="msg" role="alert"></p></div>
+<main id="app" hidden><h1>AstroStock</h1><form id="addf"><input id="add" placeholder="Add ticker"><button>Add</button><button type="button" id="out">Log out</button></form>
+<p id="note"></p><div id="list"></div><div id="detail"></div></main>
+<script>
+const $=id=>document.getElementById(id);
+let mode='login',syms=[],px={},hist={},es,open,d;
+async function api(path,body){
+  const r=await fetch('/api/'+path,body&&{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+  const j=await r.json();if(!r.ok)throw Error(j.error);return j;
+}
+function el(tag,text,cls){const e=document.createElement(tag);if(text!=null)e.textContent=text;if(cls)e.className=cls;return e}
+function setMode(m){mode=m;$('code').hidden=m!=='verify';$('go').textContent={login:'Log in',signup:'Send code',verify:'Verify account'}[m];$('mode').textContent=m==='login'?'Create an account':'Back to log in';$('msg').textContent=''}
+$('mode').onclick=()=>setMode(mode==='login'?'signup':'login');
+$('f').onsubmit=async e=>{e.preventDefault();$('go').disabled=true;
+  try{const j=await api(mode,{email:$('email').value,password:$('password').value,code:$('code').value});
+    if(mode==='signup'){setMode('verify');$('msg').textContent='Code sent. Enter it below.'}else enter(j)}
+  catch(x){$('msg').textContent=x.message}$('go').disabled=false};
+function enter(u){$('auth').hidden=true;$('app').hidden=false;$('password').value=$('code').value='';syms=u.symbols;watch()}
+function watch(){
+  es?.close();es=new EventSource('/api/stream');
+  es.onmessage=e=>{const{s,p}=JSON.parse(e.data);px[s]=p;(hist[s]??=[]).push(p);if(hist[s].length>200)hist[s].shift();paint(s)};
+  draw();
+  syms.forEach(async s=>{try{const i=await api('stock?s='+s);px[s]??=i.quote.c;if(i.demo)$('note').textContent='Demo mode: prices are made up.';paint(s)}catch(x){$('note').textContent=x.message}});
+}
+const money=v=>v?'$'+v.toFixed(2):'—';
+function paint(s){const e=$('p-'+s);if(e)e.textContent=money(px[s]);if(open===s){chart();position()}}
+function draw(){$('list').replaceChildren(...syms.map(s=>{
+  const c=el('div',null,'card row'),p=el('b',money(px[s])),x=el('button','✕');p.id='p-'+s;
+  c.append(el('b',s),p,x);c.onclick=()=>show(s);x.onclick=ev=>{ev.stopPropagation();update(syms.filter(v=>v!==s))};return c}))}
+async function update(list){try{syms=(await api('symbols',{symbols:list})).symbols;if(!syms.includes(open)){open=null;$('detail').replaceChildren()}watch()}catch(x){$('note').textContent=x.message}}
+$('addf').onsubmit=e=>{e.preventDefault();const s=$('add').value.trim().toUpperCase();$('add').value='';if(s)update([...syms,s])};
+$('out').onclick=async()=>{await api('logout',{});location.reload()};
+
+async function show(s){
+  open=s;try{d=await api('stock?s='+s)}catch(x){$('note').textContent=x.message;return}
+  if(open!==s)return;
+  const box=el('div',null,'card'),m=d.metric,cv=el('canvas',null,'chart');cv.id='chart';
+  const sim=el('p'),btn=el('button','Run 30-day simulation');
+  btn.onclick=()=>{
+    const v=m['3MonthADReturnStd']/100,p=px[s]||d.quote.c;if(!v||!p){sim.textContent='Not enough data for this stock.';return}
+    const ends=Array.from({length:2000},()=>{let x=p;for(let i=0;i<21;i++){const z=Math.sqrt(-2*Math.log(1-Math.random()))*Math.cos(2*Math.PI*Math.random()),sd=v/Math.sqrt(252);x*=Math.exp(-sd*sd/2+sd*z)}return x}).sort((a,b)=>a-b);
+    sim.textContent=`Likely range: ${money(ends[200])} to ${money(ends[1800])} (80% of runs), middle ${money(ends[1000])}. Based on past volatility only, not a forecast or advice.`};
+  const sh=el('input'),cost=el('input'),pl=el('p');sh.type=cost.type='number';sh.placeholder='Shares';cost.placeholder='Buy price';sh.id='sh';cost.id='cost';pl.id='pl';sh.oninput=cost.oninput=position;
+  const calc=el('form');calc.append(sh,cost);calc.onsubmit=e=>e.preventDefault();
+  box.append(el('h2',`${d.name} (${s})`),cv,el('small','Live price (green) and 20-tick average (purple), since you opened the page'),
+    el('p',`52-week: ${money(m['52WeekLow'])} to ${money(m['52WeekHigh'])}. Beta: ${m.beta?.toFixed(2)??'—'}. P/E: ${m.peTTM?.toFixed(1)??'—'}.`),
+    el('h3','Price range model'),btn,sim,el('h3','Position calculator'),calc,pl,el('h3','News'));
+  for(const n of d.news)if(n.url.startsWith('https://')){const a=el('a',n.title);a.href=n.url;a.target='_blank';a.rel='noopener';box.append(a)}
+  if(!d.news.length)box.append(el('p','No recent news.'));
+  $('detail').replaceChildren(box);chart();box.scrollIntoView({behavior:'smooth'});
+}
+function position(){const n=+$('sh')?.value,c=+$('cost')?.value,p=px[open];if(n&&c&&p)$('pl').textContent=`Value ${money(n*p)}. ${p>=c?'Gain':'Loss'} ${money(Math.abs((p-c)*n))||'$0.00'} (${((p/c-1)*100).toFixed(2)}%).`}
+function chart(){
+  const c=$('chart');if(!c)return;const g=c.getContext('2d'),h=hist[open]||[];c.width=c.clientWidth;c.height=150;
+  if(h.length<2){g.fillStyle='#99a1c2';g.fillText('Waiting for trades…',10,75);return}
+  const lo=Math.min(...h),hi=Math.max(...h),avg=h.map((_,i)=>{const a=h.slice(Math.max(0,i-19),i+1);return a.reduce((x,y)=>x+y)/a.length});
+  for(const[line,color]of[[h,'#3ed6a0'],[avg,'#8494ff']]){g.beginPath();g.strokeStyle=color;g.lineWidth=2;line.forEach((v,i)=>g.lineTo(i/(h.length-1)*c.width,140-(v-lo)/(hi-lo||1)*130));g.stroke()}
+}
+const sc=$('stars'),sg=sc.getContext('2d'),stars=Array.from({length:110},()=>[Math.random(),Math.random(),Math.random()+.2]);
+(function sky(){sc.width=innerWidth;sc.height=innerHeight;sg.fillStyle='#fff';for(const s of stars){if(!matchMedia('(prefers-reduced-motion: reduce)').matches)s[1]=(s[1]+s[2]*.0004)%1;sg.globalAlpha=s[2]/1.5;sg.fillRect(s[0]*sc.width,s[1]*sc.height,s[2]*2,s[2]*2)}requestAnimationFrame(sky)})();
+api('me').then(enter).catch(()=>$('auth').hidden=false);
+</script></body></html>
