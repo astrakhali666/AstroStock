@@ -1,0 +1,3 @@
+{"name":"astrostock","type":"module","engines":{"node":">=22"},
+"scripts":{"start":"node --env-file-if-exists=.env server.js"},
+"dependencies":{"nodemailer":"^7.0.0"}}
